@@ -1,8 +1,10 @@
 package com.focuslock.xplus
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
@@ -10,10 +12,16 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.TrafficStats
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -76,13 +84,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
+import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -99,6 +111,17 @@ data class AlarmItem(val id: String, val label: String, val hour24: Int, val min
 data class SubjectItem(val name: String, val url: String)
 
 val WEEKDAYS = listOf("السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة")
+val BROWSER_CHOICES = listOf("المتصفح الداخلي المقفل" to "", "Google Chrome" to "com.android.chrome", "Microsoft Edge" to "com.microsoft.emmx", "Samsung Internet" to "com.sec.android.app.sbrowser", "Firefox" to "org.mozilla.firefox")
+val AI_MAP = linkedMapOf(
+    "ChatGPT" to ("https://chatgpt.com" to listOf("chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com")),
+    "Gemini" to ("https://gemini.google.com" to listOf("gemini.google.com", "accounts.google.com", "gstatic.com", "googleapis.com")),
+    "Claude" to ("https://claude.ai" to listOf("claude.ai", "anthropic.com", "accounts.google.com", "gstatic.com")),
+    "Copilot" to ("https://copilot.microsoft.com" to listOf("copilot.microsoft.com", "login.live.com", "login.microsoftonline.com")),
+    "DeepSeek" to ("https://chat.deepseek.com" to listOf("deepseek.com")),
+    "رابط مخصص" to ("" to emptyList())
+)
+val VIDEO_HOSTS = listOf("vimeo.com", "vimeocdn.com", "mediadelivery.net", "b-cdn.net", "bunnycdn.com", "bunny.net", "vdocipher.com", "jwplayer.com", "jwpcdn.com", "wistia.com", "cloudflarestream.com", "kinescope.io", "dailymotion.com", "cloudfront.net", "fastly.net", "drive.google.com", "docs.google.com", "accounts.google.com", "challenges.cloudflare.com", "hcaptcha.com", "recaptcha.net")
+
 val SURAHS = listOf("الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس")
 val JUZ_PAGES = listOf(1,22,42,62,82,102,121,142,162,182,201,222,242,262,282,302,322,342,362,382,402,422,442,462,482,502,522,542,562,582)
 val TASBEEH_TYPES = listOf("سُبْحَانَ اللَّهِ" to 33, "الْحَمْدُ لِلَّهِ" to 33, "اللَّهُ أَكْبَرُ" to 34, "لَا إِلَهَ إِلَّا اللَّهُ" to 100, "أَسْتَغْفِرُ اللَّهَ" to 100, "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ" to 100, "سُبْحَانَ اللَّهِ الْعَظِيمِ" to 100, "اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ" to 100, "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ" to 100)
@@ -136,16 +159,61 @@ fun startAlarmSound(ctx: Context) {
     try {
         ACTIVE_RING?.stop()
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        ACTIVE_RING = RingtoneManager.getRingtone(ctx.applicationContext, uri)?.apply {
-            if (Build.VERSION.SDK_INT >= 28) isLooping = true
-            play()
-        }
+        ACTIVE_RING = RingtoneManager.getRingtone(ctx.applicationContext, uri)?.apply { if (Build.VERSION.SDK_INT >= 28) isLooping = true; play() }
     } catch (_: Exception) { playBeep() }
 }
 fun stopAlarmSound() { try { ACTIVE_RING?.stop(); ACTIVE_RING = null } catch (_: Exception) {} }
 fun copyText(ctx: Context, label: String, text: String) {
     (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text))
     Toast.makeText(ctx, "تم النسخ ✔", Toast.LENGTH_SHORT).show()
+}
+
+fun normalizeUrl(raw: String): String {
+    val u = raw.trim(); if (u.isEmpty()) return ""
+    return if (u.startsWith("http://") || u.startsWith("https://")) u else "https://$u"
+}
+fun extractHost(raw: String): String {
+    val u = normalizeUrl(raw); if (u.isEmpty()) return ""
+    return try { (Uri.parse(u).host ?: "").lowercase().removePrefix("www.") } catch (_: Exception) { "" }
+}
+fun extractPlaylistId(raw: String): String? {
+    val s = raw.trim(); if (s.isEmpty()) return null
+    Regex("[?&]list=([A-Za-z0-9_-]+)").find(s)?.let { return it.groupValues[1] }
+    return if (Regex("^[A-Za-z0-9_-]{10,}$").matches(s)) s else null
+}
+fun buildPlayerHtml(playlists: List<Pair<String, String>>): String {
+    val arr = JSONArray().apply { playlists.forEach { (n, id) -> put(JSONObject().put("n", n).put("id", id)) } }
+    return """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#0b1120;color:#f1f5f9;font-family:sans-serif;display:flex;flex-direction:column}#bar{display:flex;gap:6px;padding:8px;background:#131c31;border-bottom:2px solid #10b981;overflow-x:auto}#bar button{padding:8px 12px;border:1px solid #10b981;border-radius:6px;background:#1b2742;color:#10b981;font-weight:bold}#bar button.on{background:#10b981;color:#0b1120}#wrap{flex:1}iframe{width:100%;height:100%;border:0}</style></head><body><div id="bar"></div><div id="wrap"></div><script>var PL=$arr;function load(i){PL.forEach(function(_,k){document.getElementById('b'+k).className=(k==i?'on':'')});document.getElementById('wrap').innerHTML='<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen src="https://www.youtube.com/embed/videoseries?list='+PL[i].id+'"></iframe>';}PL.forEach(function(p,i){var b=document.createElement('button');b.id='b'+i;b.textContent=p.n;b.onclick=function(){load(i)};document.getElementById('bar').appendChild(b);});if(PL.length)load(0);</script></body></html>"""
+}
+fun isUrlAllowedInStudy(urlStr: String, allowedDomains: List<String>, blockedDomains: List<String>, allowedPlaylists: List<String>): Boolean {
+    if (urlStr.startsWith("about:") || urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return true
+    val uri = try { Uri.parse(urlStr) } catch (_: Exception) { return false }
+    val host = (uri.host ?: "").lowercase().removePrefix("www.")
+    if (host.isEmpty() || host == "127.0.0.1") return true
+    if (blockedDomains.any { b -> b.isNotBlank() && (host == b || host.endsWith(".$b")) }) return false
+    if (host.endsWith("youtube.com") || host == "youtu.be" || host.endsWith("youtube-nocookie.com")) {
+        val listId = uri.getQueryParameter("list") ?: ""
+        val path = uri.path ?: ""
+        return (listId.isNotEmpty() && allowedPlaylists.contains(listId)) || (path.startsWith("/embed") && allowedPlaylists.isEmpty())
+    }
+    if (host.endsWith("googlevideo.com") || host.endsWith("ytimg.com")) return allowedPlaylists.isNotEmpty()
+    return allowedDomains.any { d -> d.isNotBlank() && (host == d || host.endsWith(".$d")) }
+}
+
+suspend fun fetchPlaylistTitles(pid: String): List<String> = withContext(Dispatchers.IO) {
+    val out = mutableListOf<String>()
+    try {
+        val xml = URL("https://www.youtube.com/feeds/videos.xml?playlist_id=$pid").readText()
+        val p = XmlPullParserFactory.newInstance().newPullParser().apply { setInput(StringReader(xml)) }
+        var inEntry = false; var tag = ""; var ev = p.eventType
+        while (ev != XmlPullParser.END_DOCUMENT) {
+            if (ev == XmlPullParser.START_TAG) { tag = p.name; if (tag == "entry") inEntry = true }
+            else if (ev == XmlPullParser.TEXT && inEntry && tag == "title") out.add(p.text)
+            else if (ev == XmlPullParser.END_TAG && p.name == "entry") inEntry = false
+            ev = p.next()
+        }
+    } catch (_: Exception) {}
+    out
 }
 
 suspend fun httpCall(urlStr: String, pin: String, body: JSONObject? = null): JSONObject? = withContext(Dispatchers.IO) {
@@ -166,11 +234,7 @@ suspend fun fetchSurahPage(ctx: Context, surahNum: Int): Int? = withContext(Disp
     for (u in listOf("https://api.alquran.cloud/v1/ayah/$surahNum:1", "https://alquran.api.islamic.network/v1/ayah/$surahNum:1")) {
         try {
             val j = JSONObject(URL(u).readText())
-            if (j.optInt("code") == 200) {
-                val pg = j.getJSONObject("data").getInt("page")
-                cache.put(surahNum.toString(), pg); cf.writeText(cache.toString())
-                return@withContext pg
-            }
+            if (j.optInt("code") == 200) { val pg = j.getJSONObject("data").getInt("page"); cache.put(surahNum.toString(), pg); cf.writeText(cache.toString()); return@withContext pg }
         } catch (_: Exception) {}
     }; null
 }
@@ -178,12 +242,7 @@ suspend fun fetchSurahPage(ctx: Context, surahNum: Int): Int? = withContext(Disp
 suspend fun loadMushafBmp(ctx: Context, page: Int, pcBase: String, pin: String): Bitmap? = withContext(Dispatchers.IO) {
     synchronized(MEM_MUSHAF) { MEM_MUSHAF[page]?.let { return@withContext it } }
     val f = File(File(ctx.filesDir, "mushaf").apply { mkdirs() }, "p_%03d.png".format(page))
-    if (f.exists() && f.length() > 2000) {
-        BitmapFactory.decodeFile(f.absolutePath)?.let { bmp ->
-            synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }
-            return@withContext bmp
-        }
-    }
+    if (f.exists() && f.length() > 2000) BitmapFactory.decodeFile(f.absolutePath)?.let { bmp -> synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }; return@withContext bmp }
     val urls = buildList {
         if (pcBase.isNotBlank() && pin.length == 6) add("$pcBase/api/quran/img/$page.png?pin=$pin")
         add("https://quran.islam-db.com/data/pages/quranpages_1024/images/page%03d.png".format(page))
@@ -195,45 +254,43 @@ suspend fun loadMushafBmp(ctx: Context, page: Int, pcBase: String, pin: String):
             val c = (URL(u).openConnection() as HttpURLConnection).apply { connectTimeout = 4500; readTimeout = 7000; setRequestProperty("User-Agent", "FocusLockAndroid") }
             if (c.responseCode == 200) {
                 val b = c.inputStream.readBytes()
-                if (b.size > 2000) {
-                    f.writeBytes(b)
-                    BitmapFactory.decodeByteArray(b, 0, b.size)?.let { bmp ->
-                        synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }
-                        return@withContext bmp
-                    }
-                }
+                if (b.size > 2000) { f.writeBytes(b); BitmapFactory.decodeByteArray(b, 0, b.size)?.let { bmp -> synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }; return@withContext bmp } }
             }
         } catch (_: Exception) {}
     }; null
 }
 
-fun parseSubjects(raw: String): List<SubjectItem> = try {
-    val a = JSONArray(raw); (0 until a.length()).map { a.getJSONObject(it).let { o -> SubjectItem(o.optString("n"), o.optString("u")) } }
-} catch (_: Exception) { emptyList() }
+fun parseSubjects(raw: String): List<SubjectItem> = try { val a = JSONArray(raw); (0 until a.length()).map { a.getJSONObject(it).let { o -> SubjectItem(o.optString("n"), o.optString("u")) } } } catch (_: Exception) { emptyList() }
 fun dumpSubjects(list: List<SubjectItem>) = JSONArray().apply { list.forEach { put(JSONObject().put("n", it.name).put("u", it.url)) } }.toString()
-
-fun parseSchedule(raw: String): List<Pair<String, String>> = try {
-    val a = JSONArray(raw); (0..6).map { i -> if (i < a.length()) a.getJSONObject(i).let { it.optString("s1") to it.optString("s2") } else "" to "" }
-} catch (_: Exception) { List(7) { "" to "" } }
+fun parseSchedule(raw: String): List<Pair<String, String>> = try { val a = JSONArray(raw); (0..6).map { i -> if (i < a.length()) a.getJSONObject(i).let { it.optString("s1") to it.optString("s2") } else "" to "" } } catch (_: Exception) { List(7) { "" to "" } }
 fun dumpSchedule(list: List<Pair<String, String>>) = JSONArray().apply { list.forEach { (a, b) -> put(JSONObject().put("s1", a).put("s2", b)) } }.toString()
-
-fun parseAlarms(raw: String): List<AlarmItem> = try {
-    val a = JSONArray(raw); (0 until a.length()).map { a.getJSONObject(it).let { o -> AlarmItem(o.optString("id"), o.optString("lbl"), o.optInt("h"), o.optInt("m"), o.optString("md", "Daily"), o.optInt("dm"), o.optBoolean("en", true), o.optString("lf"), o.optLong("snz")) } }
-} catch (_: Exception) { emptyList() }
+fun parseAlarms(raw: String): List<AlarmItem> = try { val a = JSONArray(raw); (0 until a.length()).map { a.getJSONObject(it).let { o -> AlarmItem(o.optString("id"), o.optString("lbl"), o.optInt("h"), o.optInt("m"), o.optString("md", "Daily"), o.optInt("dm"), o.optBoolean("en", true), o.optString("lf"), o.optLong("snz")) } } } catch (_: Exception) { emptyList() }
 fun dumpAlarms(list: List<AlarmItem>) = JSONArray().apply { list.forEach { put(JSONObject().put("id", it.id).put("lbl", it.label).put("h", it.hour24).put("m", it.minute).put("md", it.mode).put("dm", it.daysMask).put("en", it.enabled).put("lf", it.lastFired).put("snz", it.snoozeUntil)) } }.toString()
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun FocusLockApp() {
     val ctx = LocalContext.current; val prefs = remember { ctx.getSharedPreferences("fl_xplus", Context.MODE_PRIVATE) }; val scope = rememberCoroutineScope()
     var isDark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }; val pal = if (isDark) DarkPal else LightPal
     var tab by remember { mutableIntStateOf(0) }
 
+    // إعدادات الجلسة والمتصفح والمنصة والحظر
     var studyMin by remember { mutableStateOf(prefs.getString("s_min", "50") ?: "50") }
     var breakMin by remember { mutableStateOf(prefs.getString("b_min", "10") ?: "10") }
     var longBreakMin by remember { mutableStateOf(prefs.getString("lb_min", "30") ?: "30") }
     var longBreakEvery by remember { mutableStateOf(prefs.getString("lb_ev", "2") ?: "2") }
     var cyclesTotal by remember { mutableStateOf(prefs.getString("cyc", "4") ?: "4") }
     var dailyGoal by remember { mutableStateOf(prefs.getString("goal", "6") ?: "6") }
+    var breakDataMb by remember { mutableStateOf(prefs.getString("brk_mb", "0") ?: "0") }
+    var browserChoice by remember { mutableStateOf(prefs.getString("browser", BROWSER_CHOICES[0].first) ?: BROWSER_CHOICES[0].first) }
+    var studyUrl by remember { mutableStateOf(prefs.getString("study_url", "") ?: "") }
+    var aiChoice by remember { mutableStateOf(prefs.getString("ai_ch", "ChatGPT") ?: "ChatGPT") }
+    var aiCustomUrl by remember { mutableStateOf(prefs.getString("ai_cust", "") ?: "") }
+    var extraSites by remember { mutableStateOf(prefs.getString("extra_sites", "") ?: "") }
+    var blockedSites by remember { mutableStateOf(prefs.getString("blk_sites", "facebook.com, tiktok.com, instagram.com, x.com") ?: "facebook.com, tiktok.com, instagram.com, x.com") }
+    var strictBlock by remember { mutableStateOf(prefs.getBoolean("strict_blk", true)) }
+    var lockBackBtn by remember { mutableStateOf(prefs.getBoolean("lock_back", true)) }
+
     var subjects by remember { mutableStateOf(parseSubjects(prefs.getString("subjects", "[]") ?: "[]")) }
     var schedule by remember { mutableStateOf(parseSchedule(prefs.getString("schedule", "[]") ?: "[]")) }
     val todayIdx = remember { todayWeekdayIdx() }
@@ -246,19 +303,26 @@ fun FocusLockApp() {
     var timerRunning by remember { mutableStateOf(false) }
     var isBreak by remember { mutableStateOf(false) }; var isLongBrk by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
+    var breakStartBytes by remember { mutableLongStateOf(0L) }
+    var breakUsedMb by remember { mutableFloatStateOf(0f) }
     var showUnlock by remember { mutableStateOf(false) }; var unlockCode by remember { mutableStateOf("") }
     var unlockIn by remember { mutableStateOf("") }; var unlockStep by remember { mutableIntStateOf(1) }; var unlockLeft by remember { mutableIntStateOf(10) }
 
+    // متصفح المذاكرة المقفل الداخلي
+    var browserTitle by remember { mutableStateOf("") }
+    var browserLoadUrl by remember { mutableStateOf<String?>(null) }
+    var browserHtml by remember { mutableStateOf<String?>(null) }
+
+    // المنبه والمؤقت المستقل
     var alarms by remember { mutableStateOf(parseAlarms(prefs.getString("alarms", "[]") ?: "[]")) }
     var ringingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
-    var indTimerTotal by remember { mutableIntStateOf(25 * 60) }
-    var indTimerRem by remember { mutableIntStateOf(25 * 60) }
-    var indTimerRun by remember { mutableStateOf(false) }
-    var indTimerDoneDlg by remember { mutableStateOf(false) }
+    var indTimerTotal by remember { mutableIntStateOf(25 * 60) }; var indTimerRem by remember { mutableIntStateOf(25 * 60) }
+    var indTimerRun by remember { mutableStateOf(false) }; var indTimerDoneDlg by remember { mutableStateOf(false) }
 
     var tasks by remember { mutableStateOf(listOf<Pair<String, Boolean>>()) }; var newTask by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf(prefs.getString("notes", "") ?: "") }
 
+    // ربط الكمبيوتر + حصة النت + سبحة الكمبيوتر (عرض فقط)
     var pcIp by remember { mutableStateOf(prefs.getString("pc_ip", "192.168.1.") ?: "192.168.1.") }
     var pcPort by remember { mutableStateOf(prefs.getString("pc_port", "47655") ?: "47655") }
     var pcPin by remember { mutableStateOf(prefs.getString("pc_pin", "") ?: "") }
@@ -270,7 +334,9 @@ fun FocusLockApp() {
     var phoneWarnPct by remember { mutableStateOf(prefs.getString("p_warn", "80") ?: "80") }
     var phoneDir by remember { mutableStateOf(prefs.getString("p_dir", "both") ?: "both") }
     var warnShown by remember { mutableStateOf(false) }; var pcQuotaJson by remember { mutableStateOf<JSONObject?>(null) }; var pcShareIn by remember { mutableStateOf("10") }
+    var pcTasbeehInfo by remember { mutableStateOf("") }
 
+    // المصحف والدين
     var qPage by remember { mutableIntStateOf(prefs.getInt("q_page", 1)) }; var qBm by remember { mutableIntStateOf(prefs.getInt("q_bm", 1)) }
     var qPageIn by remember { mutableStateOf(qPage.toString()) }; var qZoom by remember { mutableFloatStateOf(1f) }
     var qBmp by remember { mutableStateOf<Bitmap?>(null) }; var qLoading by remember { mutableStateOf(false) }; var qReload by remember { mutableIntStateOf(0) }
@@ -284,6 +350,9 @@ fun FocusLockApp() {
     fun savePrefs() {
         prefs.edit().putBoolean("dark", isDark).putString("s_min", studyMin).putString("b_min", breakMin)
             .putString("lb_min", longBreakMin).putString("lb_ev", longBreakEvery).putString("cyc", cyclesTotal).putString("goal", dailyGoal)
+            .putString("brk_mb", breakDataMb).putString("browser", browserChoice).putString("study_url", studyUrl)
+            .putString("ai_ch", aiChoice).putString("ai_cust", aiCustomUrl).putString("extra_sites", extraSites)
+            .putString("blk_sites", blockedSites).putBoolean("strict_blk", strictBlock).putBoolean("lock_back", lockBackBtn)
             .putString("subjects", dumpSubjects(subjects)).putString("schedule", dumpSchedule(schedule)).putString("alarms", dumpAlarms(alarms))
             .putString("logs", studyLogs.toString()).putString("pc_ip", pcIp).putString("pc_port", pcPort).putString("pc_pin", pcPin)
             .putBoolean("auto_sync", autoSync).putLong("p_used", phoneUsed).putString("p_share", phoneShareGb).putString("p_warn", phoneWarnPct)
@@ -291,20 +360,29 @@ fun FocusLockApp() {
             .putInt("tas_cnt", tasCnt).putInt("tas_tot", tasTot).putInt("tas_rnd", tasRounds).putString("notes", notes).apply()
     }
 
+    fun openStudyLink(title: String, url: String?, html: String? = null) {
+        val pkg = BROWSER_CHOICES.firstOrNull { it.first == browserChoice }?.second ?: ""
+        if (pkg.isNotEmpty() && url != null) {
+            try {
+                val it = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg)
+                ctx.startActivity(it); return
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "المتصفح مش مثبت — هيتفتح بالمتصفح الداخلي المقفل", Toast.LENGTH_SHORT).show()
+            }
+        }
+        browserTitle = title; browserLoadUrl = url; browserHtml = html
+    }
+
     fun recordStudyCycle() {
         val td = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        studyLogs = JSONObject(studyLogs.toString()).apply { put(td, optInt(td, 0) + 1) }
-        savePrefs()
+        studyLogs = JSONObject(studyLogs.toString()).apply { put(td, optInt(td, 0) + 1) }; savePrefs()
     }
     fun todayCyclesCount(): Int = studyLogs.optInt(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()), 0)
     fun calcStreak(): Int {
         val g = dailyGoal.toIntOrNull()?.coerceAtLeast(1) ?: 1; var st = 0
         val cal = Calendar.getInstance(); val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        for (i in 0..365) {
-            val d = fmt.format(cal.time)
-            if (studyLogs.optInt(d, 0) >= g) st++ else if (i > 0) break
-            cal.add(Calendar.DAY_OF_YEAR, -1)
-        }; return st
+        for (i in 0..365) { if (studyLogs.optInt(fmt.format(cal.time), 0) >= g) st++ else if (i > 0) break; cal.add(Calendar.DAY_OF_YEAR, -1) }
+        return st
     }
 
     suspend fun syncWithPc() {
@@ -315,6 +393,7 @@ fun FocusLockApp() {
         if (st != null && st.optBoolean("ok")) {
             syncConnected = true; syncStatus = "🟢 متصل بالكمبيوتر ($pcIp)"
             pcQuotaJson = st.optJSONObject("quota"); pcQuotaJson?.let { pcShareIn = it.optDouble("share", 10.0).toString() }
+            st.optJSONObject("tasbeeh")?.let { ts -> pcTasbeehInfo = "💻 سبحة الكمبيوتر (للعرض فقط): ${ts.optString("text")} (${ts.optInt("count")}/${ts.optInt("target")} • الإجمالي ${ts.optInt("total")})" }
             st.optJSONObject("quran")?.let { q ->
                 val pg = q.optInt("page", qPage); val bm = q.optInt("bookmark", qBm)
                 if (pg in 1..604 && pg != qPage) { qPage = pg; qPageIn = pg.toString() }; if (bm in 1..604) qBm = bm
@@ -325,7 +404,7 @@ fun FocusLockApp() {
             }
             st.optJSONArray("tasks")?.let { arr -> tasks = (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.optString("Text") to o.optBoolean("Done") } } }
             if (notes.isBlank()) notes = st.optString("notes", "")
-        } else { syncConnected = false; syncStatus = "🔴 تعذّر الاتصال بالكمبيوتر" }
+        } else { syncConnected = false; syncStatus = "🔴 تعذّر الاتصال بالكمبيوتر"; pcTasbeehInfo = "" }
     }
 
     LaunchedEffect(Unit) {
@@ -340,14 +419,20 @@ fun FocusLockApp() {
 
             if (timerRunning && timerSec > 0) {
                 timerSec--
+                val bCap = breakDataMb.toIntOrNull() ?: 0
+                if (isBreak && bCap > 0) {
+                    breakUsedMb = ((rx + tx) - breakStartBytes).coerceAtLeast(0L) / 1048576f
+                    if (breakUsedMb >= bCap) timerSec = 0
+                }
                 if (timerSec == 0) {
                     playBeep(); val totC = cyclesTotal.toIntOrNull()?.coerceAtLeast(1) ?: 4
                     if (!isBreak) {
-                        recordStudyCycle()
-                        if (curCycle >= totC) { timerRunning = false; locked = false; Toast.makeText(ctx, "🎉 برافو! خلصت كل الدورات", Toast.LENGTH_LONG).show() }
+                        recordStudyCycle(); browserLoadUrl = null; browserHtml = null
+                        if (curCycle >= totC) { timerRunning = false; locked = false; Toast.makeText(ctx, "🎉 خلصت كل الدورات!", Toast.LENGTH_LONG).show() }
                         else {
                             val ev = longBreakEvery.toIntOrNull()?.coerceAtLeast(1) ?: 2
                             isLongBrk = (curCycle % ev == 0); isBreak = true
+                            breakStartBytes = rx + tx; breakUsedMb = 0f
                             timerSec = ((if (isLongBrk) longBreakMin else breakMin).toIntOrNull() ?: 10) * 60
                         }
                     } else { curCycle++; isBreak = false; isLongBrk = false; timerSec = (studyMin.toIntOrNull() ?: 50) * 60 }
@@ -355,22 +440,14 @@ fun FocusLockApp() {
             }
 
             if (indTimerRun && indTimerRem > 0) {
-                indTimerRem--
-                if (indTimerRem == 0) { indTimerRun = false; startAlarmSound(ctx); indTimerDoneDlg = true }
+                indTimerRem--; if (indTimerRem == 0) { indTimerRun = false; startAlarmSound(ctx); indTimerDoneDlg = true }
             }
 
             if (ringingAlarm == null) {
                 val now = Calendar.getInstance(); val hh = now.get(Calendar.HOUR_OF_DAY); val mm = now.get(Calendar.MINUTE)
-                val nowMin = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(now.time)
-                val nowMs = System.currentTimeMillis(); val ti = todayWeekdayIdx()
-                val hit = alarms.firstOrNull { a ->
-                    a.enabled && ((a.snoozeUntil > 0L && nowMs >= a.snoozeUntil) ||
-                        (a.hour24 == hh && a.minute == mm && a.lastFired != nowMin && (a.mode != "Days" || ((a.daysMask and (1 shl ti)) != 0))))
-                }
-                if (hit != null) {
-                    alarms = alarms.map { if (it.id == hit.id) it.copy(lastFired = nowMin, snoozeUntil = 0L) else it }
-                    savePrefs(); startAlarmSound(ctx); ringingAlarm = hit
-                }
+                val nowMin = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(now.time); val nowMs = System.currentTimeMillis(); val ti = todayWeekdayIdx()
+                val hit = alarms.firstOrNull { a -> a.enabled && ((a.snoozeUntil > 0L && nowMs >= a.snoozeUntil) || (a.hour24 == hh && a.minute == mm && a.lastFired != nowMin && (a.mode != "Days" || ((a.daysMask and (1 shl ti)) != 0)))) }
+                if (hit != null) { alarms = alarms.map { if (it.id == hit.id) it.copy(lastFired = nowMin, snoozeUntil = 0L) else it }; savePrefs(); startAlarmSound(ctx); ringingAlarm = hit }
             }
 
             ticks++; if (ticks % 5 == 0) { savePrefs(); if (autoSync) syncWithPc() }
@@ -400,6 +477,24 @@ fun FocusLockApp() {
         listOf(qPage + 1, qPage - 1, qPage + 2).filter { it in 1..604 }.forEach { pg -> scope.launch { loadMushafBmp(ctx, pg, pcBase, pcPin) } }
     }
 
+    // قفل زر الرجوع أثناء الجلسة
+    BackHandler(enabled = locked && lockBackBtn && browserLoadUrl == null && browserHtml == null) {
+        Toast.makeText(ctx, "🔒 وضع التركيز مقفول! استخدم كودين الإلغاء.", Toast.LENGTH_SHORT).show()
+    }
+
+    // الدومينات والبلاي ليست المسموحة للجلسة الحالية
+    val activeSubs = subjects.filter { it.name == selSub1 || it.name == selSub2 }
+    val activePlaylists = activeSubs.mapNotNull { s -> extractPlaylistId(s.url)?.let { s.name to it } }
+    val activeAiUrl = if (aiChoice == "رابط مخصص") normalizeUrl(aiCustomUrl) else (AI_MAP[aiChoice]?.first ?: "")
+    val allowedDomains = buildList {
+        extractHost(studyUrl).takeIf { it.isNotEmpty() }?.let { add(it); addAll(VIDEO_HOSTS) }
+        if (aiChoice == "رابط مخصص") extractHost(aiCustomUrl).takeIf { it.isNotEmpty() }?.let { add(it) }
+        else AI_MAP[aiChoice]?.second?.let { addAll(it) }
+        extraSites.split(',', '،', ' ').map { extractHost(it) }.filter { it.isNotEmpty() }.forEach { add(it) }
+        activeSubs.filter { extractPlaylistId(it.url) == null }.forEach { extractHost(it.url).takeIf { h -> h.isNotEmpty() }?.let { h -> add(h) } }
+    }
+    val blockedList = blockedSites.split(',', '،', ' ').map { extractHost(it).ifEmpty { it.trim().lowercase() } }.filter { it.isNotEmpty() }
+
     CompositionLocalProvider(LocalContentColor provides pal.txt) {
         Surface(Modifier.fillMaxSize(), color = pal.bg) {
             Column(Modifier.fillMaxSize()) {
@@ -425,6 +520,7 @@ fun FocusLockApp() {
                                 }
                                 Text(if (isBreak) (if (isLongBrk) "🌴 استراحة طويلة" else "☕ استراحة") else "🎯 مذاكرة (دورة $curCycle / $cyclesTotal)", color = if (isBreak) pal.amb else pal.grn, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                                 Text(fmtTimer(timerSec), color = pal.txt, fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                                if (isBreak && (breakDataMb.toIntOrNull() ?: 0) > 0) Text("نت البريك: ${breakUsedMb.toInt()} / $breakDataMb MB", color = pal.amb, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                                 if (!locked) {
                                     var m1 by remember { mutableStateOf(false) }; var m2 by remember { mutableStateOf(false) }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -438,10 +534,19 @@ fun FocusLockApp() {
                                         }
                                     }
                                     Spacer(Modifier.height(6.dp))
-                                    Button(onClick = { curCycle = 1; isBreak = false; isLongBrk = false; timerSec = (studyMin.toIntOrNull() ?: 50) * 60; timerRunning = true; locked = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("▶ ابدأ المذاكرة", color = Color.White) }
+                                    Button(onClick = {
+                                        if (studyUrl.isBlank() && activeSubs.isEmpty()) { Toast.makeText(ctx, "أضف رابط المنصة أو مادة من الإعدادات أولاً", Toast.LENGTH_SHORT).show() }
+                                        else { curCycle = 1; isBreak = false; isLongBrk = false; timerSec = (studyMin.toIntOrNull() ?: 50) * 60; timerRunning = true; locked = true }
+                                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("▶ ابدأ المذاكرة والقفل", color = Color.White) }
                                 } else {
                                     Text(listOf(selSub1, selSub2).filter { it.isNotBlank() }.joinToString(" + ").ifBlank { "مذاكرة حرة" }, color = pal.cyn, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                                     Spacer(Modifier.height(6.dp))
+                                    if (!isBreak) {
+                                        if (studyUrl.isNotBlank()) Button(onClick = { openStudyLink("المنصة التعليمية", normalizeUrl(studyUrl)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.cyn)) { Text("🌐 افتح المنصة", color = Color.White) }
+                                        if (activePlaylists.isNotEmpty()) Button(onClick = { openStudyLink("مشغّل البلاي ليست", null, buildPlayerHtml(activePlaylists)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.pur)) { Text("📺 افتح مشغّل البلاي ليست (${activePlaylists.size})", color = Color.White) }
+                                        activeSubs.filter { extractPlaylistId(it.url) == null && it.url.isNotBlank() }.forEach { s -> Button(onClick = { openStudyLink(s.name, normalizeUrl(s.url)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("📚 افتح ${s.name}", color = Color.White) } }
+                                        if (activeAiUrl.isNotBlank()) OutlinedButton(onClick = { openStudyLink(aiChoice, activeAiUrl) }, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), border = BorderStroke(1.dp, pal.pur)) { Text("🤖 افتح $aiChoice", color = pal.pur) }
+                                    }
                                     OutlinedButton(onClick = { unlockStep = 1; unlockIn = ""; unlockCode = randCode(); showUnlock = true }, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, pal.red)) { Text("🔓 إلغاء القفل (كودين)", color = pal.red) }
                                 }
                             }
@@ -490,9 +595,7 @@ fun FocusLockApp() {
                                     Text("⏱ المؤقت السريع", color = pal.cyn, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Text(fmtTimer(indTimerRem), color = pal.grn, fontSize = 38.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        listOf(5, 15, 25, 45, 60).forEach { m ->
-                                            OutlinedButton(onClick = { indTimerRun = false; indTimerTotal = m * 60; indTimerRem = m * 60 }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)) { Text("${m}د", fontSize = 12.sp) }
-                                        }
+                                        listOf(5, 15, 25, 45, 60).forEach { m -> OutlinedButton(onClick = { indTimerRun = false; indTimerTotal = m * 60; indTimerRem = m * 60 }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)) { Text("${m}د", fontSize = 12.sp) } }
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -506,10 +609,7 @@ fun FocusLockApp() {
                                     alarms.forEach { a ->
                                         val mdTxt = when (a.mode) { "Once" -> "مرة واحدة"; "Days" -> WEEKDAYS.filterIndexed { i, _ -> (a.daysMask and (1 shl i)) != 0 }.joinToString("،"); else -> "يوميًا" }
                                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text("${fmt12h(a.hour24, a.minute)} — ${a.label}", color = if (a.enabled) pal.txt else pal.dim, fontWeight = FontWeight.Bold)
-                                                Text(mdTxt, color = pal.dim, fontSize = 11.sp)
-                                            }
+                                            Column(Modifier.weight(1f)) { Text("${fmt12h(a.hour24, a.minute)} — ${a.label}", color = if (a.enabled) pal.txt else pal.dim, fontWeight = FontWeight.Bold); Text(mdTxt, color = pal.dim, fontSize = 11.sp) }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 OutlinedButton(onClick = { alarms = alarms.map { if (it.id == a.id) it.copy(enabled = !it.enabled, snoozeUntil = 0L) else it }; savePrefs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (a.enabled) "مفعّل" else "موقوف", color = if (a.enabled) pal.grn else pal.dim, fontSize = 11.sp) }
                                                 OutlinedButton(onClick = { alarms = alarms.filter { it.id != a.id }; savePrefs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🗑", color = pal.red, fontSize = 12.sp) }
@@ -522,28 +622,18 @@ fun FocusLockApp() {
                                         OutlinedTextField(aM, { aM = it }, label = { Text("د (0-59)") }, modifier = Modifier.weight(1f), singleLine = true)
                                         OutlinedButton(onClick = { aAp = if (aAp == "ص") "م" else "ص" }) { Text(aAp, color = pal.cyn, fontWeight = FontWeight.Bold) }
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    OutlinedTextField(aLbl, { aLbl = it }, label = { Text("عنوان المنبه") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("يوميًا", "مرة واحدة", "أيام محددة").forEach { m ->
-                                            OutlinedButton(onClick = { aMode = m }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, if (aMode == m) pal.amb else pal.brd), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) { Text(m, color = if (aMode == m) pal.amb else pal.dim, fontSize = 11.sp) }
-                                        }
+                                    Spacer(Modifier.height(6.dp)); OutlinedTextField(aLbl, { aLbl = it }, label = { Text("عنوان المنبه") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Spacer(Modifier.height(6.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("يوميًا", "مرة واحدة", "أيام محددة").forEach { m -> OutlinedButton(onClick = { aMode = m }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, if (aMode == m) pal.amb else pal.brd), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) { Text(m, color = if (aMode == m) pal.amb else pal.dim, fontSize = 11.sp) } }
                                     }
-                                    if (aMode == "أيام محددة") {
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            WEEKDAYS.forEachIndexed { i, nm ->
-                                                val on = (aDaysMask and (1 shl i)) != 0
-                                                OutlinedButton(onClick = { aDaysMask = aDaysMask xor (1 shl i) }, border = BorderStroke(1.dp, if (on) pal.grn else pal.brd), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(nm, color = if (on) pal.grn else pal.dim, fontSize = 11.sp) }
-                                            }
-                                        }
+                                    if (aMode == "أيام محددة") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        WEEKDAYS.forEachIndexed { i, nm -> val on = (aDaysMask and (1 shl i)) != 0; OutlinedButton(onClick = { aDaysMask = aDaysMask xor (1 shl i) }, border = BorderStroke(1.dp, if (on) pal.grn else pal.brd), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(nm, color = if (on) pal.grn else pal.dim, fontSize = 11.sp) } }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Button(onClick = {
                                         val h12 = (aH.toIntOrNull() ?: 7).coerceIn(1, 12); val m = (aM.toIntOrNull() ?: 0).coerceIn(0, 59)
                                         val h24 = if (aAp == "ص") (if (h12 == 12) 0 else h12) else (if (h12 == 12) 12 else h12 + 12)
-                                        val md = when (aMode) { "مرة واحدة" -> "Once"; "أيام محددة" -> "Days"; else -> "Daily" }
-                                        alarms = alarms + AlarmItem(UUID.randomUUID().toString(), aLbl.ifBlank { "منبه" }, h24, m, md, aDaysMask, true)
+                                        alarms = alarms + AlarmItem(UUID.randomUUID().toString(), aLbl.ifBlank { "منبه" }, h24, m, when (aMode) { "مرة واحدة" -> "Once"; "أيام محددة" -> "Days"; else -> "Daily" }, aDaysMask, true)
                                         savePrefs(); Toast.makeText(ctx, "✔ تمت إضافة المنبه", Toast.LENGTH_SHORT).show()
                                     }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = pal.amb)) { Text("+ إضافة منبه", color = Color.White) }
                                 }
@@ -670,11 +760,12 @@ fun FocusLockApp() {
                                     4 -> {
                                         val (tTxt, tTg) = TASBEEH_TYPES[tasIdx % TASBEEH_TYPES.size]; var sm by remember { mutableStateOf(false) }
                                         CardBox(pal) {
-                                            Box { OutlinedButton(onClick = { sm = true }, modifier = Modifier.fillMaxWidth()) { Text("الذكر: $tTxt (×$tTg)") }; DropdownMenu(sm, { sm = false }) { TASBEEH_TYPES.forEachIndexed { idx, (nm, tg) -> DropdownMenuItem(text = { Text("$nm (×$tg)") }, onClick = { tasIdx = idx; tasCnt = 0; sm = false; savePrefs() }) } } }
+                                            if (pcTasbeehInfo.isNotBlank()) { Text(pcTasbeehInfo, color = pal.amb, fontSize = 12.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(6.dp)) }
+                                            Box { OutlinedButton(onClick = { sm = true }, modifier = Modifier.fillMaxWidth()) { Text("الذكر (الموبايل): $tTxt (×$tTg)") }; DropdownMenu(sm, { sm = false }) { TASBEEH_TYPES.forEachIndexed { idx, (nm, tg) -> DropdownMenuItem(text = { Text("$nm (×$tg)") }, onClick = { tasIdx = idx; tasCnt = 0; sm = false; savePrefs() }) } } }
                                             Spacer(Modifier.height(10.dp)); Text(tTxt, color = pal.grn, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                                             Text("$tasCnt / $tTg", color = pal.cyn, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                                             Spacer(Modifier.height(8.dp)); LinearProgressIndicator(progress = { (tasCnt.toFloat() / tTg).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(99.dp)), color = pal.grn, trackColor = pal.inp)
-                                            Spacer(Modifier.height(12.dp)); Button(onClick = { tasCnt++; tasTot++; if (tasCnt >= tTg) { tasCnt = 0; tasRounds++; tasIdx = (tasIdx + 1) % TASBEEH_TYPES.size }; savePrefs(); if (syncConnected) scope.launch { httpCall("$pcBase/api/islamic", pcPin, JSONObject().put("action", "tasbeeh_tap")) } }, modifier = Modifier.fillMaxWidth().height(110.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.grn), shape = RoundedCornerShape(14.dp)) { Text("اضغط للتسبيح\n$tasCnt / $tTg", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                                            Spacer(Modifier.height(12.dp)); Button(onClick = { tasCnt++; tasTot++; if (tasCnt >= tTg) { tasCnt = 0; tasRounds++; tasIdx = (tasIdx + 1) % TASBEEH_TYPES.size }; savePrefs() }, modifier = Modifier.fillMaxWidth().height(110.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.grn), shape = RoundedCornerShape(14.dp)) { Text("اضغط للتسبيح\n$tasCnt / $tTg", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                                             Spacer(Modifier.height(8.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("الإجمالي: $tasTot • الحلقات: $tasRounds", color = pal.dim); OutlinedButton(onClick = { tasCnt = 0; savePrefs() }) { Text("↺ الحلقة", color = pal.amb) } }
                                         }
                                     }
@@ -690,11 +781,15 @@ fun FocusLockApp() {
                             }
                         }
 
+                        // 5: الإعدادات الكاملة (الجلسة + المتصفح + المنصة + AI + الحظر + المواد والبلاي ليست + الجدول + ربط PC)
                         5 -> {
                             var subName by remember { mutableStateOf("") }; var subUrl by remember { mutableStateOf("") }
+                            var testInfo by remember { mutableStateOf("") }; var testVids by remember { mutableStateOf(listOf<String>()) }
+                            var showBrMenu by remember { mutableStateOf(false) }; var showAiMenu by remember { mutableStateOf(false) }
+
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 CardBox(pal) {
-                                    Text("⚙ إعدادات جلسة المذاكرة", color = pal.cyn, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text("⚙ إعدادات الجلسة", color = pal.cyn, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Spacer(Modifier.height(6.dp))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedTextField(studyMin, { studyMin = it; savePrefs() }, label = { Text("مذاكرة (د)") }, modifier = Modifier.weight(1f), singleLine = true)
@@ -709,20 +804,81 @@ fun FocusLockApp() {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedTextField(cyclesTotal, { cyclesTotal = it; savePrefs() }, label = { Text("عدد الدورات") }, modifier = Modifier.weight(1f), singleLine = true)
                                         OutlinedTextField(dailyGoal, { dailyGoal = it; savePrefs() }, label = { Text("هدف اليوم") }, modifier = Modifier.weight(1f), singleLine = true)
+                                        OutlinedTextField(breakDataMb, { breakDataMb = it; savePrefs() }, label = { Text("نت البريك MB") }, modifier = Modifier.weight(1f), singleLine = true)
                                     }
                                 }
+
                                 CardBox(pal) {
-                                    Text("📚 المواد الدراسية", color = pal.grn, fontWeight = FontWeight.Bold)
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedTextField(subName, { subName = it }, label = { Text("اسم المادة") }, modifier = Modifier.weight(1f), singleLine = true)
-                                        Button(onClick = { val nm = subName.trim(); if (nm.isNotEmpty()) { subjects = subjects.filter { it.name != nm } + SubjectItem(nm, subUrl.trim()); subName = ""; subUrl = ""; savePrefs() } }, colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("+ أضف", color = Color.White) }
+                                    Text("🌐 المتصفح والمنصة والحظر", color = pal.grn, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Box {
+                                        OutlinedButton(onClick = { showBrMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("المتصفح: $browserChoice", color = pal.cyn) }
+                                        DropdownMenu(showBrMenu, { showBrMenu = false }) { BROWSER_CHOICES.forEach { (nm, _) -> DropdownMenuItem(text = { Text(nm) }, onClick = { browserChoice = nm; showBrMenu = false; savePrefs() }) } }
                                     }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(studyUrl, { studyUrl = it; savePrefs() }, label = { Text("رابط المنصة التعليمية") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Spacer(Modifier.height(6.dp))
+                                    Box {
+                                        OutlinedButton(onClick = { showAiMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("الذكاء الاصطناعي: $aiChoice", color = pal.pur) }
+                                        DropdownMenu(showAiMenu, { showAiMenu = false }) { AI_MAP.keys.forEach { nm -> DropdownMenuItem(text = { Text(nm) }, onClick = { aiChoice = nm; showAiMenu = false; savePrefs() }) } }
+                                    }
+                                    if (aiChoice == "رابط مخصص") {
+                                        Spacer(Modifier.height(6.dp))
+                                        OutlinedTextField(aiCustomUrl, { aiCustomUrl = it; savePrefs() }, label = { Text("رابط الذكاء الاصطناعي") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(extraSites, { extraSites = it; savePrefs() }, label = { Text("مواقع إضافية مسموحة (بفاصلة)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(blockedSites, { blockedSites = it; savePrefs() }, label = { Text("مواقع محظورة (بفاصلة)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(strictBlock, { strictBlock = it; savePrefs() }); Text("حظر أي موقع خارج المسموح في المتصفح الداخلي") }
+                                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(lockBackBtn, { lockBackBtn = it; savePrefs() }); Text("قفل زر الرجوع أثناء الجلسة") }
+                                }
+
+                                CardBox(pal) {
+                                    Text("📚 المواد وبلاي ليست اليوتيوب", color = pal.grn, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(subName, { subName = it }, label = { Text("اسم المادة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(subUrl, { subUrl = it }, label = { Text("رابط البلاي ليست (YouTube) أو المنصة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(onClick = {
+                                            val nm = subName.trim(); val ur = subUrl.trim()
+                                            if (nm.isEmpty() || ur.isEmpty()) Toast.makeText(ctx, "اكتب اسم المادة والرابط", Toast.LENGTH_SHORT).show()
+                                            else {
+                                                subjects = subjects.filter { it.name != nm } + SubjectItem(nm, ur)
+                                                subName = ""; subUrl = ""; testInfo = ""; testVids = emptyList(); savePrefs()
+                                                Toast.makeText(ctx, "✔ تمت إضافة $nm", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("+ حفظ المادة", color = Color.White) }
+                                        OutlinedButton(onClick = {
+                                            val pid = extractPlaylistId(subUrl)
+                                            if (pid == null) testInfo = "⚠ ده مش رابط بلاي ليست يوتيوب"
+                                            else {
+                                                testInfo = "جاري فحص البلاي ليست ($pid)..."
+                                                scope.launch {
+                                                    val vids = fetchPlaylistTitles(pid)
+                                                    testVids = vids
+                                                    testInfo = if (vids.isNotEmpty()) "✔ بلاي ليست شغالة — لقيت ${vids.size} فيديو" else "⚠ مقدرتش أجيب الفيديوهات"
+                                                }
+                                            }
+                                        }, modifier = Modifier.weight(1f)) { Text("🔍 اختبار", color = pal.cyn) }
+                                    }
+                                    if (testInfo.isNotBlank()) Text(testInfo, color = pal.amb, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                                    testVids.take(5).forEachIndexed { idx, vt -> Text("${idx + 1}. $vt", color = pal.dim, fontSize = 11.sp) }
+                                    Spacer(Modifier.height(6.dp))
                                     subjects.forEach { s ->
-                                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text(s.name, color = pal.cyn); OutlinedButton(onClick = { subjects = subjects.filter { it.name != s.name }; savePrefs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("حذف", color = pal.red, fontSize = 11.sp) }
+                                        val isPl = extractPlaylistId(s.url) != null
+                                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f).clickable { subName = s.name; subUrl = s.url }) {
+                                                Text("${if (isPl) "📺" else "🌐"} ${s.name}", color = pal.cyn, fontWeight = FontWeight.Bold)
+                                                Text(s.url.take(45), color = pal.dim, fontSize = 10.sp)
+                                            }
+                                            OutlinedButton(onClick = { subjects = subjects.filter { it.name != s.name }; savePrefs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("حذف", color = pal.red, fontSize = 11.sp) }
                                         }
                                     }
                                 }
+
                                 CardBox(pal) {
                                     Text("📅 تعديل الجدول الأسبوعي", color = pal.pur, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(4.dp))
@@ -742,6 +898,7 @@ fun FocusLockApp() {
                                         }
                                     }
                                 }
+
                                 CardBox(pal) {
                                     Text("📱 ربط الكمبيوتر (اختياري)", color = pal.amb, fontWeight = FontWeight.Bold)
                                     Text(syncStatus, color = if (syncConnected) pal.grn else pal.dim, fontSize = 12.sp)
@@ -769,11 +926,55 @@ fun FocusLockApp() {
                 }
             }
 
+            // المتصفح الداخلي المقفل (للمنصة + البلاي ليست + AI)
+            if (browserLoadUrl != null || browserHtml != null) {
+                var wvRef by remember { mutableStateOf<WebView?>(null) }
+                BackHandler {
+                    val w = wvRef
+                    if (w != null && w.canGoBack()) w.goBack() else { browserLoadUrl = null; browserHtml = null }
+                }
+                Surface(Modifier.fillMaxSize(), color = pal.bg) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().background(pal.card).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("🔒 $browserTitle", color = pal.grn, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { wvRef?.reload() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔄", fontSize = 13.sp) }
+                                Button(onClick = { browserLoadUrl = null; browserHtml = null }, colors = ButtonDefaults.buttonColors(containerColor = pal.red), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("إغلاق", color = Color.White, fontSize = 12.sp) }
+                            }
+                        }
+                        AndroidView(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            factory = { c ->
+                                WebView(c).apply {
+                                    wvRef = this
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = false
+                                    webChromeClient = WebChromeClient()
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val u = request?.url?.toString() ?: return false
+                                            if (!strictBlock) return false
+                                            val ok = isUrlAllowedInStudy(u, allowedDomains, blockedList, activePlaylists.map { it.second })
+                                            if (!ok) Toast.makeText(c, "🚫 الموقع ده محظور أثناء المذاكرة!", Toast.LENGTH_SHORT).show()
+                                            return !ok
+                                        }
+                                    }
+                                    val h = browserHtml; val u = browserLoadUrl
+                                    if (h != null) loadDataWithBaseURL("http://127.0.0.1/", h, "text/html", "utf-8", null)
+                                    else if (u != null) loadUrl(u)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
             if (showUnlock) AlertDialog(
                 onDismissRequest = {}, containerColor = pal.card,
                 title = { Text("🔓 كود الإلغاء $unlockStep من 2", color = pal.red, fontWeight = FontWeight.Bold) },
                 text = { Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) { Text(unlockCode, color = pal.red, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp); Text("باقي $unlockLeft ثانية", color = pal.amb); Spacer(Modifier.height(8.dp)); OutlinedTextField(unlockIn, { unlockIn = it.uppercase() }, placeholder = { Text("اكتب الكود") }, singleLine = true) } },
-                confirmButton = { Button(onClick = { if (unlockIn.trim().equals(unlockCode, true)) { if (unlockStep == 1) { unlockStep = 2; unlockIn = ""; unlockCode = randCode() } else { showUnlock = false; locked = false; timerRunning = false } } else { showUnlock = false; Toast.makeText(ctx, "كود غلط!", Toast.LENGTH_SHORT).show() } }, colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("تحقق", color = Color.White) } },
+                confirmButton = { Button(onClick = { if (unlockIn.trim().equals(unlockCode, true)) { if (unlockStep == 1) { unlockStep = 2; unlockIn = ""; unlockCode = randCode() } else { showUnlock = false; locked = false; timerRunning = false; browserLoadUrl = null; browserHtml = null } } else { showUnlock = false; Toast.makeText(ctx, "كود غلط!", Toast.LENGTH_SHORT).show() } }, colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("تحقق", color = Color.White) } },
                 dismissButton = { OutlinedButton(onClick = { showUnlock = false }) { Text("إلغاء") } }
             )
 
