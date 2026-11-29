@@ -82,6 +82,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -421,8 +424,6 @@ class FocusService : Service() {
                     val fg = currentForegroundPkg(now)
                     if (fg != null) {
                         val safe = safeSystemPkgs().toMutableSet()
-                        val brPkg = BROWSER_CHOICES.firstOrNull { it.first == prefs.getString("browser", "") }?.second ?: ""
-                        if (brPkg.isNotEmpty()) safe.add(brPkg)
                         val mode = prefs.getString("lock_mode", "whitelist") ?: "whitelist"
                         val allowedSet = parseStringSet(prefs.getString("allowed_pkgs", "[]") ?: "[]")
                         val blockedSet = parseStringSet(prefs.getString("blocked_pkgs", "[]") ?: "[]")
@@ -552,9 +553,10 @@ fun isUrlAllowedInStudy(urlStr: String, allowedDomains: List<String>, blockedDom
     if (blockedDomains.any { b -> b.isNotBlank() && (host == b || host.endsWith(".$b")) }) return false
     if (host.endsWith("youtube.com") || host == "youtu.be" || host.endsWith("youtube-nocookie.com")) {
         val listId = uri.getQueryParameter("list") ?: ""; val path = uri.path ?: ""
-        return (listId.isNotEmpty() && allowedPlaylists.contains(listId)) || (path.startsWith("/embed") && allowedPlaylists.isEmpty())
+        if (path.startsWith("/embed")) return true
+        return listId.isNotEmpty() && allowedPlaylists.contains(listId)
     }
-    if (host.endsWith("googlevideo.com") || host.endsWith("ytimg.com")) return allowedPlaylists.isNotEmpty()
+    if (host.endsWith("googlevideo.com") || host.endsWith("ytimg.com") || host.endsWith("ggpht.com")) return true
     return allowedDomains.any { d -> d.isNotBlank() && (host == d || host.endsWith(".$d")) }
 }
 
@@ -598,14 +600,16 @@ suspend fun loadMushafBmp(ctx: Context, page: Int, pcBase: String, pin: String):
     val f = File(File(ctx.filesDir, "mushaf").apply { mkdirs() }, "p_%03d.png".format(page))
     if (f.exists() && f.length() > 2000) BitmapFactory.decodeFile(f.absolutePath)?.let { bmp -> synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }; return@withContext bmp }
     val urls = buildList {
-        if (pcBase.isNotBlank() && pin.length == 6) add("$pcBase/api/quran/img/$page.png?pin=$pin")
-        add("https://quran.islam-db.com/data/pages/quranpages_1024/images/page%03d.png".format(page))
         add("https://android.quran.com/data/width_1024/page%03d.png".format(page))
+        add("https://raw.githubusercontent.com/GovarJabbar/Quran-PNG/master/%03d.png".format(page))
+        add("https://cdn.jsdelivr.net/gh/GovarJabbar/Quran-PNG@master/%03d.png".format(page))
+        add("https://quran.islam-db.com/data/pages/quranpages_1024/images/page%03d.png".format(page))
         add("https://assets.iqraquran.com/mushaf/v1/classic/page%03d.png".format(page))
+        if (pcBase.isNotBlank() && pin.length == 6) add("$pcBase/api/quran/img/$page.png?pin=$pin")
     }
     for (u in urls) {
         try {
-            val c = (URL(u).openConnection() as HttpURLConnection).apply { connectTimeout = 4500; readTimeout = 7000; setRequestProperty("User-Agent", "FocusLockAndroid") }
+            val c = (URL(u).openConnection() as HttpURLConnection).apply { connectTimeout = 5000; readTimeout = 9000; instanceFollowRedirects = true; setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) FocusLockAndroid") }
             if (c.responseCode == 200) { val b = c.inputStream.readBytes(); if (b.size > 2000) { f.writeBytes(b); BitmapFactory.decodeByteArray(b, 0, b.size)?.let { bmp -> synchronized(MEM_MUSHAF) { MEM_MUSHAF[page] = bmp; if (MEM_MUSHAF.size > 12) MEM_MUSHAF.remove(MEM_MUSHAF.keys.first()) }; return@withContext bmp } } }
         } catch (_: Exception) {}
     }; null
@@ -778,7 +782,7 @@ fun FocusLockApp() {
     }
 
     fun openStudyLink(title: String, url: String?, html: String? = null) {
-        val pkg = BROWSER_CHOICES.firstOrNull { it.first == browserChoice }?.second ?: ""
+        val pkg = ""
         if (pkg.isNotEmpty() && url != null) {
             try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg)); return }
             catch (_: Exception) { Toast.makeText(ctx, "المتصفح مش مثبت — هيتفتح بالمتصفح الداخلي المقفل", Toast.LENGTH_SHORT).show() }
@@ -823,8 +827,8 @@ fun FocusLockApp() {
     }
 
     LaunchedEffect(qPage, qReload, pcBase, pcPin) {
-        qLoading = true; qBmp = loadMushafBmp(ctx, qPage, pcBase, pcPin); qLoading = false; savePrefs()
-        listOf(qPage + 1, qPage - 1, qPage + 2).filter { it in 1..604 }.forEach { pg -> scope.launch { loadMushafBmp(ctx, pg, pcBase, pcPin) } }
+        qLoading = true; qBmp = loadMushafBmp(ctx, qPage, if (syncConnected) pcBase else "", pcPin); qLoading = false; savePrefs()
+        listOf(qPage + 1, qPage - 1, qPage + 2).filter { it in 1..604 }.forEach { pg -> scope.launch { loadMushafBmp(ctx, pg, if (syncConnected) pcBase else "", pcPin) } }
     }
 
     BackHandler(enabled = locked && lockBackBtn && browserLoadUrl == null && browserHtml == null) {
@@ -843,6 +847,20 @@ fun FocusLockApp() {
     }
     val blockedList = blockedSites.split(',', '،', ' ').map { extractHost(it).ifEmpty { it.trim().lowercase() } }.filter { it.isNotEmpty() }
 
+    val scheme = if (isDark) darkColorScheme(
+        primary = pal.txt, onPrimary = pal.bg, secondary = pal.grn, onSecondary = Color.White,
+        background = pal.bg, onBackground = pal.txt, surface = pal.card, onSurface = pal.txt,
+        surfaceVariant = pal.inp, onSurfaceVariant = pal.txt, outline = pal.brd, outlineVariant = pal.brd,
+        surfaceContainerLowest = pal.card, surfaceContainerLow = pal.card, surfaceContainer = pal.card,
+        surfaceContainerHigh = pal.card, surfaceContainerHighest = pal.inp, error = pal.red, onError = Color.White
+    ) else lightColorScheme(
+        primary = pal.txt, onPrimary = pal.bg, secondary = pal.grn, onSecondary = Color.White,
+        background = pal.bg, onBackground = pal.txt, surface = pal.card, onSurface = pal.txt,
+        surfaceVariant = pal.inp, onSurfaceVariant = pal.txt, outline = pal.brd, outlineVariant = pal.brd,
+        surfaceContainerLowest = pal.card, surfaceContainerLow = pal.card, surfaceContainer = pal.card,
+        surfaceContainerHigh = pal.card, surfaceContainerHighest = pal.inp, error = pal.red, onError = Color.White
+    )
+    MaterialTheme(colorScheme = scheme) {
     CompositionLocalProvider(LocalContentColor provides pal.txt) {
         Surface(Modifier.fillMaxSize(), color = pal.bg) {
             Column(Modifier.fillMaxSize()) {
@@ -1096,7 +1114,7 @@ fun FocusLockApp() {
                                         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                                             Image(b.asImageBitmap(), "صفحة $qPage", modifier = (if (qZoom <= 1.05f) Modifier.fillMaxWidth() else Modifier.width((360f * qZoom).dp)).aspectRatio(ratio), contentScale = ContentScale.FillWidth)
                                         }
-                                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("⚠ تعذّر التحميل — تأكد من الإنترنت", color = pal.red); Button(onClick = { qReload++ }) { Text("إعادة المحاولة") } }
+                                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("⚠ تعذّر تحميل الصفحة — تأكد من الإنترنت ثم أعد المحاولة (مش محتاج الكمبيوتر)", color = pal.red); Button(onClick = { qReload++ }) { Text("إعادة المحاولة") } }
                                 }
                             }
                         }
@@ -1353,9 +1371,14 @@ fun FocusLockApp() {
                                             }
                                         }
                                         webViewClient = object : WebViewClient() {
+                                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                                                val r = request ?: return null
+                                                if (!r.isForMainFrame) return null
+                                                val ok = isUrlAllowedInStudy(r.url.toString(), allowedDomains, blockedList, activePlaylists.map { it.second })
+                                                return if (ok) null else android.webkit.WebResourceResponse("text/html", "utf-8", java.io.ByteArrayInputStream("<html dir='rtl'><body style='background:#0b1120;color:#f1f5f9;font-family:sans-serif;text-align:center;padding-top:30%'><h2>🚫 الموقع ده محظور أثناء المذاكرة</h2></body></html>".toByteArray(Charsets.UTF_8)))
+                                            }
                                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                                 val u = request?.url?.toString() ?: return false
-                                                if (!strictBlock) return false
                                                 val ok = isUrlAllowedInStudy(u, allowedDomains, blockedList, activePlaylists.map { it.second })
                                                 if (!ok) Toast.makeText(c, "🚫 الموقع ده محظور أثناء المذاكرة!", Toast.LENGTH_SHORT).show()
                                                 return !ok
@@ -1457,5 +1480,6 @@ fun FocusLockApp() {
                 confirmButton = { Button(onClick = { stopAlarmSound(); FocusBus.indTimerDoneFlow.value = false; prefs.edit().putInt("ind_rem", indTimerTotal).apply(); FocusBus.tickFlow.value = System.currentTimeMillis() }, colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("🔕 إيقاف الصوت", color = Color.White) } }
             )
         }
+    }
     }
 }
