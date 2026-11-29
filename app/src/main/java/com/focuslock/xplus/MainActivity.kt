@@ -1,7 +1,9 @@
 package com.focuslock.xplus
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.view.accessibility.AccessibilityEvent
 import android.app.Activity
 import android.app.AppOpsManager
 import android.app.NotificationChannel
@@ -186,6 +188,50 @@ object FocusBus {
 }
 
 // =====================  الخدمة الخلفية المستمرة (لا يتوقف عند الخروج)  =====================
+fun hasAccessibilityOn(ctx: Context): Boolean {
+    val en = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+    return en.split(':').any { it.contains(ctx.packageName) && it.contains("FocusAccess") }
+}
+fun hostFromBar(raw: String): String? {
+    val t = raw.trim().lowercase()
+    if (t.isEmpty() || t.contains(' ')) return null
+    val host = t.removePrefix("https://").removePrefix("http://").substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':').removePrefix("www.")
+    return if (host.contains('.')) host else null
+}
+fun isHostAllowed(host: String, allowed: List<String>, blocked: List<String>, hasPlaylist: Boolean): Boolean {
+    if (blocked.any { b -> b.isNotBlank() && (host == b || host.endsWith(".$b")) }) return false
+    if (host.endsWith("youtube.com") || host == "youtu.be" || host.endsWith("youtube-nocookie.com")) return hasPlaylist
+    return allowed.any { d -> d.isNotBlank() && (host == d || host.endsWith(".$d")) }
+}
+
+class FocusAccess : AccessibilityService() {
+    private var lastBlockAt = 0L
+    private val urlIds = mapOf(
+        "com.android.chrome" to "com.android.chrome:id/url_bar",
+        "com.microsoft.emmx" to "com.microsoft.emmx:id/url_bar"
+    )
+    override fun onServiceConnected() { super.onServiceConnected(); getSharedPreferences("fl_xplus", Context.MODE_PRIVATE).edit().putBoolean("acc_on", true).apply() }
+    override fun onUnbind(intent: Intent?): Boolean { getSharedPreferences("fl_xplus", Context.MODE_PRIVATE).edit().putBoolean("acc_on", false).apply(); return super.onUnbind(intent) }
+    override fun onInterrupt() {}
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        val pkg = e?.packageName?.toString() ?: return
+        val id = urlIds[pkg] ?: return
+        val p = getSharedPreferences("fl_xplus", Context.MODE_PRIVATE)
+        if (!p.getBoolean("locked", false) || p.getBoolean("is_break", false) || !p.getBoolean("strict_blk", true)) return
+        val node = (try { rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() } catch (_: Exception) { null }) ?: return
+        val raw = node.text?.toString() ?: return
+        val host = hostFromBar(raw) ?: return
+        val allowed = parseStringSet(p.getString("allowed_hosts", "[]") ?: "[]").toList()
+        val blocked = parseStringSet(p.getString("blocked_hosts", "[]") ?: "[]").toList()
+        if (isHostAllowed(host, allowed, blocked, p.getBoolean("has_playlist", false))) return
+        val now = System.currentTimeMillis()
+        if (now - lastBlockAt < 1500L) return
+        lastBlockAt = now
+        android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(applicationContext, "🚫 الموقع ($host) محظور أثناء المذاكرة!", Toast.LENGTH_SHORT).show() }
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+}
+
 class FocusService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var wm: WindowManager? = null
@@ -424,6 +470,8 @@ class FocusService : Service() {
                     val fg = currentForegroundPkg(now)
                     if (fg != null) {
                         val safe = safeSystemPkgs().toMutableSet()
+                        if (prefs.getBoolean("acc_on", false)) safe.addAll(listOf("com.android.chrome", "com.microsoft.emmx"))
+                        if (System.currentTimeMillis() < prefs.getLong("ext_ok_until", 0L)) prefs.getString("ext_ok_pkg", "")?.takeIf { it.isNotEmpty() }?.let { safe.add(it) }
                         val mode = prefs.getString("lock_mode", "whitelist") ?: "whitelist"
                         val allowedSet = parseStringSet(prefs.getString("allowed_pkgs", "[]") ?: "[]")
                         val blockedSet = parseStringSet(prefs.getString("blocked_pkgs", "[]") ?: "[]")
@@ -543,7 +591,16 @@ fun extractPlaylistId(raw: String): String? {
 }
 fun buildPlayerHtml(playlists: List<Pair<String, String>>): String {
     val arr = JSONArray().apply { playlists.forEach { (n, id) -> put(JSONObject().put("n", n).put("id", id)) } }
-    return """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#0b1120;color:#f1f5f9;font-family:sans-serif;display:flex;flex-direction:column}#bar{display:flex;gap:6px;padding:8px;background:#131c31;border-bottom:2px solid #10b981;overflow-x:auto}#bar button{padding:8px 12px;border:1px solid #10b981;border-radius:6px;background:#1b2742;color:#10b981;font-weight:bold}#bar button.on{background:#10b981;color:#0b1120}#wrap{flex:1}iframe{width:100%;height:100%;border:0}</style></head><body><div id="bar"></div><div id="wrap"></div><script>var PL=$arr;function load(i){PL.forEach(function(_,k){document.getElementById('b'+k).className=(k==i?'on':'')});document.getElementById('wrap').innerHTML='<iframe allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen="true" src="https://www.youtube.com/embed/videoseries?list='+PL[i].id+'&playsinline=1&fs=1&rel=0"></iframe>';}PL.forEach(function(p,i){var b=document.createElement('button');b.id='b'+i;b.textContent=p.n;b.onclick=function(){load(i)};document.getElementById('bar').appendChild(b);});if(PL.length)load(0);</script></body></html>"""
+    return """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>
+html,body{margin:0;height:100%;background:#0b1120;color:#f1f5f9;font-family:sans-serif}
+body{display:flex;flex-direction:column}
+#bar{display:flex;flex-wrap:wrap;gap:10px;padding:12px;background:#131c31;border-bottom:3px solid #10b981}
+#bar button{flex:1 1 40%;min-height:52px;padding:12px 14px;border:2px solid #10b981;border-radius:10px;background:#1b2742;color:#10b981;font-size:17px;font-weight:bold}
+#bar button.on{background:#10b981;color:#0b1120}
+#note{padding:8px 12px;font-size:14px;color:#fbbf24;background:#1b2742}
+#wrap{position:relative;flex:1;min-height:70vh;background:#000}
+iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0}
+</style></head><body><div id="bar"></div><div id="note">لو الفيديو مش بيشتغل هنا (مانع التضمين) ارجع واضغط زر "افتح في المتصفح" في التطبيق</div><div id="wrap"></div><script>var PL=$arr;function load(i){PL.forEach(function(_,k){document.getElementById('b'+k).className=(k==i?'on':'')});document.getElementById('wrap').innerHTML='<iframe allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen="true" src="https://www.youtube.com/embed/videoseries?list='+PL[i].id+'&playsinline=1&fs=1&rel=0"></iframe>';}PL.forEach(function(p,i){var b=document.createElement('button');b.id='b'+i;b.textContent=p.n;b.onclick=function(){load(i)};document.getElementById('bar').appendChild(b);});if(PL.length)load(0);</script></body></html>"""
 }
 fun isUrlAllowedInStudy(urlStr: String, allowedDomains: List<String>, blockedDomains: List<String>, allowedPlaylists: List<String>): Boolean {
     if (urlStr.startsWith("about:") || urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return true
@@ -593,6 +650,24 @@ suspend fun fetchSurahPage(ctx: Context, surahNum: Int): Int? = withContext(Disp
     for (u in listOf("https://api.alquran.cloud/v1/ayah/$surahNum:1", "https://alquran.api.islamic.network/v1/ayah/$surahNum:1")) {
         try { val j = JSONObject(URL(u).readText()); if (j.optInt("code") == 200) { val pg = j.getJSONObject("data").getInt("page"); cache.put(surahNum.toString(), pg); cf.writeText(cache.toString()); return@withContext pg } } catch (_: Exception) {}
     }; null
+}
+
+suspend fun fetchPageText(ctx: Context, page: Int): String? = withContext(Dispatchers.IO) {
+    val f = File(File(ctx.filesDir, "mushaf_txt").apply { mkdirs() }, "t_%03d.txt".format(page))
+    if (f.exists() && f.length() > 20) return@withContext f.readText()
+    val ar = "٠١٢٣٤٥٦٧٨٩"
+    fun num(n: Int) = n.toString().map { ar[it - '0'] }.joinToString("")
+    var out: String? = null
+    try {
+        val j = JSONObject(URL("https://api.alquran.cloud/v1/page/$page/quran-uthmani").readText())
+        if (j.optInt("code") == 200) { val a = j.getJSONObject("data").getJSONArray("ayahs"); out = (0 until a.length()).joinToString(" ") { a.getJSONObject(it).let { o -> o.optString("text") + " ﴿" + num(o.optInt("numberInSurah")) + "﴾" } } }
+    } catch (_: Exception) {}
+    if (out == null) try {
+        val j = JSONObject(URL("https://api.quran.com/api/v4/quran/verses/uthmani?page_number=$page").readText())
+        val a = j.getJSONArray("verses"); out = (0 until a.length()).joinToString(" ") { a.getJSONObject(it).let { o -> o.optString("text_uthmani") + " ﴿" + num(o.optString("verse_key").substringAfter(":").toIntOrNull() ?: 0) + "﴾" } }
+    } catch (_: Exception) {}
+    if (out != null) try { f.writeText(out) } catch (_: Exception) {}
+    out
 }
 
 suspend fun loadMushafBmp(ctx: Context, page: Int, pcBase: String, pin: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -735,7 +810,7 @@ fun FocusLockApp() {
     // المصحف والدين
     var qPage by remember { mutableIntStateOf(prefs.getInt("q_page", 1)) }; var qBm by remember { mutableIntStateOf(prefs.getInt("q_bm", 1)) }
     var qPageIn by remember { mutableStateOf(qPage.toString()) }; var qZoom by remember { mutableFloatStateOf(1f) }
-    var qBmp by remember { mutableStateOf<Bitmap?>(null) }; var qLoading by remember { mutableStateOf(false) }; var qReload by remember { mutableIntStateOf(0) }
+    var qBmp by remember { mutableStateOf<Bitmap?>(null) }; var qLoading by remember { mutableStateOf(false) }; var qReload by remember { mutableIntStateOf(0) }; var qText by remember { mutableStateOf<String?>(null) }
     var dinSubTab by remember { mutableIntStateOf(0) }; var prayerTimes by remember { mutableStateOf(mapOf<String, String>()) }
     var fardDone by remember { mutableStateOf(mapOf<String, Boolean>()) }; var sunnahDone by remember { mutableStateOf(setOf<String>()) }
     var azkarDone by remember { mutableStateOf(mapOf<String, Int>()) }
@@ -790,6 +865,22 @@ fun FocusLockApp() {
         browserTitle = title; browserLoadUrl = url; browserHtml = html
     }
 
+    fun openPlaylistExternal(listId: String) {
+        val url = "https://www.youtube.com/playlist?list=$listId"
+        val chosen = BROWSER_CHOICES.firstOrNull { it.first == browserChoice }?.second ?: ""
+        val pm = ctx.packageManager
+        val candidates = listOf(chosen, "com.android.chrome", "com.sec.android.app.sbrowser", "com.microsoft.emmx", "org.mozilla.firefox").filter { it.isNotEmpty() }
+        for (pk in candidates) {
+            try {
+                pm.getPackageInfo(pk, 0)
+                prefs.edit().putString("ext_ok_pkg", pk).putLong("ext_ok_until", System.currentTimeMillis() + 4 * 3600_000L).apply()
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pk).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return
+            } catch (_: Exception) {}
+        }
+        try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) { Toast.makeText(ctx, "مفيش متصفح مثبت", Toast.LENGTH_SHORT).show() }
+    }
+
     fun todayCyclesCount(): Int = studyLogs.optInt(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()), 0)
     fun calcStreak(): Int {
         val g = dailyGoal.toIntOrNull()?.coerceAtLeast(1) ?: 1; var st = 0
@@ -827,7 +918,7 @@ fun FocusLockApp() {
     }
 
     LaunchedEffect(qPage, qReload, pcBase, pcPin) {
-        qLoading = true; qBmp = loadMushafBmp(ctx, qPage, if (syncConnected) pcBase else "", pcPin); qLoading = false; savePrefs()
+        qLoading = true; qBmp = loadMushafBmp(ctx, qPage, if (syncConnected) pcBase else "", pcPin); qText = if (qBmp == null) fetchPageText(ctx, qPage) else null; qLoading = false; savePrefs()
         listOf(qPage + 1, qPage - 1, qPage + 2).filter { it in 1..604 }.forEach { pg -> scope.launch { loadMushafBmp(ctx, pg, if (syncConnected) pcBase else "", pcPin) } }
     }
 
@@ -846,6 +937,9 @@ fun FocusLockApp() {
         activeSubs.filter { extractPlaylistId(it.url) == null }.forEach { extractHost(it.url).takeIf { h -> h.isNotEmpty() }?.let { h -> add(h) } }
     }
     val blockedList = blockedSites.split(',', '،', ' ').map { extractHost(it).ifEmpty { it.trim().lowercase() } }.filter { it.isNotEmpty() }
+    LaunchedEffect(allowedDomains, blockedList, activePlaylists) {
+        prefs.edit().putString("allowed_hosts", dumpStringSet(allowedDomains.toSet())).putString("blocked_hosts", dumpStringSet(blockedList.toSet())).putBoolean("has_playlist", activePlaylists.isNotEmpty()).apply()
+    }
 
     val scheme = if (isDark) darkColorScheme(
         primary = pal.txt, onPrimary = pal.bg, secondary = pal.grn, onSecondary = Color.White,
@@ -891,6 +985,13 @@ fun FocusLockApp() {
                                     }
                                 }
                             }
+                            if (appBlockOn && !hasAccessibilityOn(ctx)) {
+                                CardBox(pal) {
+                                    Text("⚠ لفلترة المواقع داخل Chrome فعّل خدمة الوصول:", color = pal.amb, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = pal.pur)) { Text("3. تفعيل خدمة الوصول (FocusLock)", color = Color.White, fontSize = 12.sp) }
+                                }
+                            }
 
                             CardBox(pal) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -928,6 +1029,7 @@ fun FocusLockApp() {
                                     Spacer(Modifier.height(6.dp))
                                     if (!isBreak) {
                                         if (studyUrl.isNotBlank()) Button(onClick = { openStudyLink("المنصة التعليمية", normalizeUrl(studyUrl)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.cyn)) { Text("🌐 افتح المنصة", color = Color.White) }
+                                        activePlaylists.forEach { pl -> Button(onClick = { openPlaylistExternal(pl.second) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.red)) { Text("▶ افتح ${pl.first} في المتصفح", color = Color.White, fontWeight = FontWeight.Bold) } }
                                         if (activePlaylists.isNotEmpty()) Button(onClick = { openStudyLink("مشغّل البلاي ليست", null, buildPlayerHtml(activePlaylists)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.pur)) { Text("📺 افتح مشغّل البلاي ليست (${activePlaylists.size})", color = Color.White) }
                                         activeSubs.filter { extractPlaylistId(it.url) == null && it.url.isNotBlank() }.forEach { s -> Button(onClick = { openStudyLink(s.name, normalizeUrl(s.url)) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = pal.grn)) { Text("📚 افتح ${s.name}", color = Color.White) } }
                                         if (activeAiUrl.isNotBlank()) OutlinedButton(onClick = { openStudyLink(aiChoice, activeAiUrl) }, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), border = BorderStroke(1.dp, pal.pur)) { Text("🤖 افتح $aiChoice", color = pal.pur) }
@@ -1113,6 +1215,12 @@ fun FocusLockApp() {
                                         val ratio = b.width.toFloat() / b.height.coerceAtLeast(1).toFloat()
                                         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                                             Image(b.asImageBitmap(), "صفحة $qPage", modifier = (if (qZoom <= 1.05f) Modifier.fillMaxWidth() else Modifier.width((360f * qZoom).dp)).aspectRatio(ratio), contentScale = ContentScale.FillWidth)
+                                        }
+                                    } else if (qText != null) {
+                                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(qText!!, color = Color(0xFF1A1A1A), fontSize = (22f * qZoom.coerceAtLeast(1f)).sp, lineHeight = (42f * qZoom.coerceAtLeast(1f)).sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                                            Spacer(Modifier.height(10.dp))
+                                            Text("(عرض نصي — صفحة $qPage)", color = Color(0xFF6B6B6B), fontSize = 11.sp)
                                         }
                                     } else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("⚠ تعذّر تحميل الصفحة — تأكد من الإنترنت ثم أعد المحاولة (مش محتاج الكمبيوتر)", color = pal.red); Button(onClick = { qReload++ }) { Text("إعادة المحاولة") } }
                                 }
